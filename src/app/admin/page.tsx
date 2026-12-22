@@ -75,9 +75,9 @@ export default function AdminPage() {
       .catch(() => {});
   }, []);
 
-  const showStatus = (type: 'success' | 'error', text: string) => {
+  const showStatus = (type: 'success' | 'error', text: string, durationMs = 3000) => {
     setStatusMessage({ type, text });
-    setTimeout(() => setStatusMessage(null), 3000);
+    setTimeout(() => setStatusMessage(null), durationMs);
   };
 
   const checkImageExists = async (url: string) => {
@@ -246,7 +246,14 @@ export default function AdminPage() {
         const adminRange = formatWeekRange(parseWeekKey(data.adminWeek));
         const effectiveRange = formatWeekRange(parseWeekKey(data.effectiveWeek));
 
-        if (data.rerouted) {
+        if (data.menuError) {
+          showStatus(
+            'error',
+            `Obrázek je nahraný, ale jídelníček se nepodařilo přečíst (${data.menuError}). Objednávkový formulář pro ${adminRange} proto nenabídne žádná jídla – nahraj obrázek znovu, nebo dej vědět Martinovi.`,
+            30000
+          );
+          setImages((prev) => ({ ...prev, [type]: `${data.url}?${new Date().getTime()}` }));
+        } else if (data.rerouted) {
           showStatus(
             'success',
             `Jídelníček patří do týdne ${effectiveRange} (vybral jsi ${adminRange}), uloženo tam.`
