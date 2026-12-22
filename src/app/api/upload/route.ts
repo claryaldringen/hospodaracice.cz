@@ -22,7 +22,31 @@ function menuToText(menu: WeeklyMenu): string {
     .join('. ');
 }
 
-async function extractMenu(imageBuffer: Buffer): Promise<WeeklyMenu | null> {
+interface ExtractResult {
+  menu: WeeklyMenu | null;
+  // Srozumitelný popis pro admina, proč se jídelníček nepodařilo přečíst.
+  error: string | null;
+}
+
+function describeExtractError(err: unknown): string {
+  if (err instanceof SyntaxError) return 'AI vrátila nečitelnou odpověď';
+  if (err instanceof Anthropic.APIError) {
+    const message = err.message ?? '';
+    if (/credit balance/i.test(message)) {
+      return 'došly kredity na Anthropic API – je potřeba je dobít v console.anthropic.com';
+    }
+    if (err.status === 401 || err.status === 403) {
+      return 'Anthropic API odmítlo klíč (ANTHROPIC_API_KEY)';
+    }
+    if (err.status === 429 || err.status === 529 || (err.status ?? 0) >= 500) {
+      return 'Anthropic API je teď přetížené nebo nedostupné – zkus obrázek nahrát znovu za pár minut';
+    }
+    return `Anthropic API vrátilo chybu ${err.status ?? ''}`.trim();
+  }
+  return 'AI se nepodařilo zavolat';
+}
+
+async function extractMenu(imageBuffer: Buffer): Promise<ExtractResult> {
   try {
     const client = new Anthropic();
     const base64 = imageBuffer.toString('base64');
@@ -60,13 +84,26 @@ Pravidla:
         const text = block.text.trim();
         const jsonMatch = text.match(/\{[\s\S]*\}/);
         if (jsonMatch) {
-          return JSON.parse(jsonMatch[0]) as WeeklyMenu;
+          const menu = JSON.parse(jsonMatch[0]) as WeeklyMenu;
+          if (!Array.isArray(menu.days)) {
+            return { menu: null, error: 'AI vrátila nečitelnou odpověď' };
+          }
+          if (menu.days.length === 0) {
+            // Uložit i prázdnou nabídku (např. celý týden zavřeno), ale upozornit admina.
+            return { menu, error: 'AI v obrázku nenašla žádná jídla' };
+          }
+          return { menu, error: null };
         }
       }
     }
-    return null;
-  } catch {
-    return null;
+    console.error('[upload] extractMenu: odpověď AI neobsahuje JSON');
+    return { menu: null, error: 'AI vrátila nečitelnou odpověď' };
+  } catch (err) {
+    console.error(
+      '[upload] extractMenu selhalo:',
+      err instanceof Error ? `${err.name}: ${err.message}` : err
+    );
+    return { menu: null, error: describeExtractError(err) };
   }
 }
 
@@ -100,7 +137,7 @@ export async function POST(req: NextRequest) {
 
   if (type === 'weekly') {
     const adminWeek = week!;
-    const menu = await extractMenu(imageBuffer);
+    const { menu, error: menuError } = await extractMenu(imageBuffer);
     const detectedWeek = menu ? detectWeekFromMenu(menu) : null;
     const effectiveWeek = detectedWeek ?? adminWeek;
 
@@ -131,6 +168,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       url,
       menuSaved,
+      menuError,
       adminWeek,
       detectedWeek,
       effectiveWeek,
