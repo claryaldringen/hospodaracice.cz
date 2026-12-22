@@ -23,7 +23,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Vyberte alespoň jedno jídlo.' }, { status: 400 });
   }
 
-  // Backstop k uzávěrce (10:00 den předem) — klient ji už filtruje, ale přímý
+  // Backstop k uzávěrce (viz menuDeadline) — klient ji už filtruje, ale přímý
   // POST po termínu by jinak prošel.
   if (!isDateOrderable(date)) {
     return NextResponse.json(
